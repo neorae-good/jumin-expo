@@ -5,7 +5,8 @@
 #   and every narration line stays where it was
 # - glitchy AI shots are replaced by Grok re-takes (gen/v21/p_*_1.mp4) started from a clean frame of the same shot
 # - slowed footage uses motion interpolation (in-between frames), not repeated frames
-# - the garbled text on the post-office kiosk side is blurred
+# - the garbled kiosk side text (scripts/policy_kiosk_blur.py) and the 'TNE' flower letters (scripts/policy_tne_blur.py)
+#   are blurred in pre-made copies of the scene 3/4 sources
 # scene 4's per-case slow-down (narration longer than footage) is the same as in make_policy_full.py
 import json, os, subprocess, sys
 from pathlib import Path
@@ -80,24 +81,23 @@ if '2' in which:   # history photos: the era changes become dissolves (the photo
     if RH.exists(): s2[1] = shot(RH, 0, dur(RH), 25.133 - 15.067, fit='scale=1620:-2:flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black')
     build('s2', s2)
 if '3' in which:   # activities: the volunteers-walking shot is a Grok re-take
-    v = V / 'policy_scene3.mp4'; D = dur(v)
+    v = V / 'policy_scene3_fix.mp4' if (V / 'policy_scene3_fix.mp4').exists() else V / 'policy_scene3.mp4'   # TNE letters blurred
+    D = dur(V / 'policy_scene3.mp4')   # lengths from the original (its audio track is a hair longer)
     build('s3', [shot(v, 0, 10.067, 10.067), shot(G / 'p_walk_1.mp4', 0, 14.367 - 10.067, 14.367 - 10.067),
                  shot(v, 14.367, 20.133, 20.133 - 14.367), shot(v, 20.133, 35.2, 35.2 - 20.133), shot(v, 35.2, D, D - 35.2)])
 if '4' in which:   # cases: Grok road-work shot, the three cases with their (narration-driven) speeds, Grok post-office ending
-    v = V / 'policy_scene4.mp4'; D = dur(v)
+    v = V / 'policy_scene4_fix.mp4' if (V / 'policy_scene4_fix.mp4').exists() else V / 'policy_scene4.mp4'   # kiosk letters blurred
+    D = dur(V / 'policy_scene4.mp4')
     # per-case speeds: the same rule as make_policy_full.py (footage slows only when its narration is longer)
     d4 = {i: dur(ROOT / 'narr' / 'policy4_p' / 'kyle' / f'{i}.wav') for i in ('U01', 'U02a', 'T02b', 'T03a', 'U03')}
     SEC4 = [0.0, 15.067, 29.067, D]
     need = [0.8 + d4['U01'] + 1.0, 0.4 + d4['U02a'] + 0.45 + d4['T02b'] + 0.6, 0.4 + d4['T03a'] + 0.45 + d4['U03'] + 1.3]
     f1, f2, f3 = (max(1.0, need[k] / (SEC4[k + 1] - SEC4[k])) for k in range(3))
     print(f'scene 4 speeds {1 / f1:.2f}x {1 / f2:.2f}x {1 / f3:.2f}x')
-    BLUR = ",split=2[k0][k1];[k1]crop=70:560:1850:180,boxblur=12:2[kb];[k0][kb]overlay=1850:180"   # kiosk side text
     s = [shot(G / 'p_work_1.mp4', 0, 6.04, 6.04 * f1), shot(v, 6.04, 15.067, (15.067 - 6.04) * f1),
          shot(v, 15.067, 29.067, (29.067 - 15.067) * f2),
          shot(v, 29.067, 33.5, (33.5 - 29.067) * f3)]
-    # blurred kiosk part needs its own filter chain (split/overlay inside the shot)
-    k = shot(v, 33.5, 40.9, (40.9 - 33.5) * f3); k['chain'] = k['chain'].replace(',setsar=1,format=yuv420p', BLUR + ',setsar=1,format=yuv420p')
-    s.append(k)
+    s.append(shot(v, 33.5, 40.9, (40.9 - 33.5) * f3))   # kiosk side text is blurred in policy_scene4_fix.mp4 (policy_kiosk_blur.py)
     tail = (D - 29.067) * f3 - sum(x['length'] for x in s[3:])
     s.append(shot(G / 'p_post_1.mp4', 0, 3.04, tail))
     build('s4', s)
