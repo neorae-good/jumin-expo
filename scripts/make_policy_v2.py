@@ -58,7 +58,7 @@ for i, t in {'V01': 1.1, 'V02': 8.3, 'V03': 15.9}.items(): put(i, B5 + t, L('pol
 if prev_end > BE + 0.3: sys.exit('thank-you narration ends too late')
 for x in lines: print(f"{x['id']:5s} {x['t']:7.2f}-{x['t'] + x['dur']:7.2f}")
 # music: song 1 (stems, arranged) ends on a downbeat early in the activities chapter; song 2 from its own start
-SONG1_END = float(os.environ.get('SONG1_END', '132.30' if TITLES else '128.01'))     # 128.01 + 8 beats at 112 BPM (title adds ~4 s in front)
+SONG1_END = float(os.environ.get('SONG1_END', '132.30' if TITLES else '136.58'))     # 128.01 + 8 beats at 112 BPM (title adds ~4 s in front)
 subprocess.run([sys.executable, str(ROOT / 'scripts' / 'stem_arrange_policy.py'), str(round(SONG1_END + 2.6, 3))], check=True, cwd=ROOT,
                env=dict(os.environ, END_AT=str(SONG1_END)))
 mus, _ = sf.read(ROOT / 'audio' / 'bgm_policy_arr.wav', dtype='float32')
