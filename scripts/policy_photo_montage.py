@@ -40,6 +40,13 @@ def view(k, u):
 
 
 N = round(TOTAL * FPS)
+# closing: white spreads from the centre over the last photo, then "생활공감정책 참여단" and the 경상남도 logo
+END = float(__import__('os').environ.get('END_S', '3.0'))
+yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+RAD = np.clip(np.sqrt(((xx - W / 2) / (W * .75)) ** 2 + ((yy - H / 2) / (H * .7)) ** 2), 0, 1)[..., None]
+lay = lambda f: (lambda a: (a[..., :3].astype(np.float32), a[..., 3:].astype(np.float32) / 255))(np.asarray(Image.open(OUT / f).convert('RGBA')))
+TXT, LOGO = lay('endmark_text.png'), lay('endmark_logo.png')
+sm = lambda v: float(np.clip(v, 0, 1)) ** 2 * (3 - 2 * float(np.clip(v, 0, 1)))
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                         '-c:v', 'libx264', '-crf', '14', '-preset', 'medium', '-pix_fmt', 'yuv420p', str(OUT / 'montage.mp4')], stdin=subprocess.PIPE)
 start = lambda k: max(0.0, k * step - XF)          # photo k fades in from here (its zoom starts here too)
@@ -50,5 +57,11 @@ for i in range(N):
     if k + 1 < n and t >= start(k + 1):               # dissolve into the next photo
         w = (t - start(k + 1)) / XF
         out = out * (1 - w) + view(k + 1, (t - start(k + 1)) / clip) * w
+    w = sm((t - (TOTAL - END)) / (END - 0.8))
+    if w > 0:
+        A = np.clip(w * (1.3 - 0.6 * RAD) + w * w * 0.6 * RAD, 0, 1)
+        out = out * (1 - A) + 255 * A
+        for (rgb, al), o in ((TXT, sm((w - .55) / .45)), (LOGO, sm((w - .7) / .3))):
+            if o > 0: out = out * (1 - al * o) + rgb * (al * o)
     enc.stdin.write(np.clip(out, 0, 255).astype(np.uint8).tobytes())
 enc.stdin.close(); enc.wait(); print('ok montage.mp4', N, 'frames')
