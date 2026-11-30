@@ -12,12 +12,15 @@ dur = lambda f: float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries',
                                      capture_output=True, text=True).stdout)
 XF = 1.0
 TITLES = os.environ.get('TITLES', '0') == '1'   # 1: opening/closing title clips; 0 (default): the film starts and ends on its own scenes
+MONTAGE = os.environ.get('MONTAGE', '1') == '1' and not TITLES   # closing photo montage (scripts/policy_photo_montage.py), music only
 CLIPS = ([P / 'title_open.mp4'] if TITLES else []) + [P / f'fixed_s{k}.mp4' for k in range(1, 6)] + ([P / 'title_end.mp4'] if TITLES else [])
+if MONTAGE: CLIPS.append(P / 'montage.mp4')
 DL = [dur(c) for c in CLIPS]
 B = [0.0]
 for d in DL[:-1]: B.append(B[-1] + d - XF)              # start of each clip on the film timeline
 total = round(B[-1] + DL[-1], 3)
 if TITLES: T0, B1, B2, B3, B4, B5, BE = B
+elif MONTAGE: B1, B2, B3, B4, B5, BE = B          # BE: montage start (no narration after it)
 else: B1, B2, B3, B4, B5 = B; BE = total
 print('clip starts', ' '.join(f'{b:.2f}' for b in B), 'total', total)
 L = lambda d, i: dur(ROOT / 'narr' / d / vn / f'{i}.wav')
