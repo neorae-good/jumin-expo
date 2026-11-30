@@ -69,7 +69,8 @@ if '1' in which:   # intro: Grok re-take of the opening; the curb shot uses only
     s += [shot(v, a, b, b - a) for a, b in zip(e, e[1:])]
     build('s1', s)
 if '2' in which:   # history photos: the era changes become dissolves (the photo changes inside an era already were)
-    v = V / 'policy_scene2_edit.mp4' if (V / 'policy_scene2_edit.mp4').exists() else V / 'policy_scene2.mp4'   # suits re-dressed
+    # logo/photo edits (policy_suit_apply.py), then the banner reflection cleaned (policy_reflection_fix.py)
+    v = next(V / f for f in ('policy_scene2_edit2.mp4', 'policy_scene2_edit.mp4', 'policy_scene2.mp4') if (V / f).exists())
     # cut times half a frame early: the edited file's frames sit exactly on the 1/30 s grid, so a cut on the grid
     # would hand the new photo's first frame to the previous shot
     s2 = cuts_to_shots(v, [15.067, 25.133, 35.2, 45.267, 55.333, 65.4, 75.467, 85.533], dur(v), fit=PAD)
