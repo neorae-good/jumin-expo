@@ -109,7 +109,8 @@ for k in REDRAW:
         for i, v in zip(run, Sm): TR[k][i] = v.reshape(2, 3).astype(np.float32)
     print(f'photo {k}: redrawn over {len(TR[k])} frames ({ks[0] / fps:.2f}-{ks[-1] / fps:.2f} s)' if ks else f'photo {k}: no SIFT track', flush=True)
 del GF, FEAT
-ONES = np.ones((H, W), np.float32)
+# a reference frame can hold black bars (the slideshow's letterbox at that zoom): only its real picture counts
+PIC = {k: cv2.erode((globals()[f'ref{k}'].max(2) > 14).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32) for k in REDRAW}
 
 
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', '30', '-i', '-',
@@ -125,13 +126,15 @@ for i in range(N):   # pass 2: stream full frames
         A = TR[k][i]; diff, mask, ed, logo = globals()[f'diff{k}']
         wr = cv2.warpAffine(globals()[f'ref{k}'], A, (W, H), flags=cv2.INTER_LINEAR)
         we = cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR)
-        val = cv2.GaussianBlur(cv2.erode(cv2.warpAffine(ONES, A, (W, H)), np.ones((7, 7), np.uint8)), (0, 0), 2)
+        val = cv2.GaussianBlur(cv2.erode(cv2.warpAffine(PIC[k], A, (W, H)), np.ones((7, 7), np.uint8)), (0, 0), 2)
         sel = (val > 0.99) & (LOGO < 0.01); sel[::2] = False; sel[:, ::2] = False
         if sel.sum() < 2000: continue
-        fr_, rr_ = f[sel].ravel(), wr[sel].ravel()
+        fb, wb = cv2.GaussianBlur(f, (0, 0), 4), cv2.GaussianBlur(wr, (0, 0), 4)
+        fr_, rr_ = fb[sel].ravel(), wb[sel].ravel()
         if np.corrcoef(fr_, rr_)[0, 1] < 0.5: continue
         w_ = float(np.clip(np.cov(fr_, rr_)[0, 1] / max(1e-6, np.var(rr_)), 0, 1))
-        hard = float(np.clip((w_ - 0.9) / 0.06, 0, 1))
+        hard = float(np.clip((w_ - 0.88) / 0.07, 0, 1))
+        if i % 15 == 0: print(f'  {i / fps:.2f} photo {k} share {w_:.2f}', flush=True)
         wm = cv2.warpAffine(mask, A, (W, H), flags=cv2.INTER_LINEAR) * (1 - LOGO)
         soft = f + (we - wr) * (w_ * wm)[..., None]
         f = soft * (1 - hard * val[..., None]) + we * (hard * val[..., None])
