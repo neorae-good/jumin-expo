@@ -70,7 +70,7 @@ if '1' in which:   # intro: Grok re-take of the opening; the curb shot uses only
     build('s1', s)
 if '2' in which:   # history photos: the era changes become dissolves (the photo changes inside an era already were)
     # logo/photo edits (policy_suit_apply.py), then the banner reflection cleaned (policy_reflection_fix.py)
-    v = next(V / f for f in ('policy_scene2_edit2.mp4', 'policy_scene2_edit.mp4', 'policy_scene2.mp4') if (V / f).exists())
+    v = next(V / f for f in ('policy_scene2_edit3.mp4', 'policy_scene2_edit2.mp4', 'policy_scene2_edit.mp4', 'policy_scene2.mp4') if (V / f).exists())
     # cut times half a frame early: the edited file's frames sit exactly on the 1/30 s grid, so a cut on the grid
     # would hand the new photo's first frame to the previous shot
     s2 = cuts_to_shots(v, [15.067, 25.133, 35.2, 45.267, 55.333, 65.4, 75.467, 85.533], dur(v), fit=PAD)
@@ -82,12 +82,13 @@ if '2' in which:   # history photos: the era changes become dissolves (the photo
     if RH.exists(): s2[1] = shot(RH, 0, dur(RH), 25.133 - 15.067, fit='scale=1620:-2:flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black')
     build('s2', s2)
 if '3' in which:   # activities: the volunteers-walking shot is a Grok re-take
-    v = V / 'policy_scene3_fix.mp4' if (V / 'policy_scene3_fix.mp4').exists() else V / 'policy_scene3.mp4'   # TNE letters blurred
+    v = V / 'policy_scene3.mp4'   # the TNE flower letters stay as they are (the blur was rejected)
     D = dur(V / 'policy_scene3.mp4')   # lengths from the original (its audio track is a hair longer)
     build('s3', [shot(v, 0, 10.067, 10.067), shot(G / 'p_walk_1.mp4', 0, 14.367 - 10.067, 14.367 - 10.067),
                  shot(v, 14.367, 20.133, 20.133 - 14.367), shot(v, 20.133, 35.2, 35.2 - 20.133), shot(v, 35.2, D, D - 35.2)])
 if '4' in which:   # cases: Grok road-work shot, the three cases with their (narration-driven) speeds, Grok post-office ending
-    v = V / 'policy_scene4_fix.mp4' if (V / 'policy_scene4_fix.mp4').exists() else V / 'policy_scene4.mp4'   # kiosk letters blurred
+    # kiosk side letters blurred (policy_kiosk_blur.py), then the clean screen UI put in (policy_kiosk_screen.py)
+    v = next(V / f for f in ('policy_scene4_fix2.mp4', 'policy_scene4_fix.mp4', 'policy_scene4.mp4') if (V / f).exists())
     D = dur(V / 'policy_scene4.mp4')
     # per-case speeds: the same rule as make_policy_full.py (footage slows only when its narration is longer)
     d4 = {i: dur(ROOT / 'narr' / 'policy4_p' / 'kyle' / f'{i}.wav') for i in ('U01', 'U02a', 'T02b', 'T03a', 'U03')}

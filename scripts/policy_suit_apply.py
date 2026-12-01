@@ -14,7 +14,7 @@ D = ROOT / 'parts' / 'policy' / 'suit'
 SPEC = json.loads((ROOT / 'scripts' / 'policy_suit_spec.json').read_text(encoding='utf-8'))
 import os
 LOGO_ONLY = os.environ.get('LOGO_ONLY') == '1'   # clothes left as they were; only the newspaper logo is removed
-if LOGO_ONLY: SPEC = {k: v for k, v in SPEC.items() if k in ('1', '2', '3', '8', '10')}   # + scripts/policy_photo_cleanup.py fixes
+if LOGO_ONLY: SPEC = {k: v for k, v in SPEC.items() if k in ('1', '2', '3', '8', '10', '15', '16')}   # + reflection strip (policy_photo_cleanup.py), rewritten text (policy_text_fix.py)
 PICK = json.loads((D / 'picks.json').read_text()) if (D / 'picks.json').exists() else {}
 W, H = 1620, 1080; S = 4                       # ECC on a 1/4-size grey image
 # pass 1: only small grey frames are kept in memory (the full video does not fit)

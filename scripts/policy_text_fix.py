@@ -78,7 +78,9 @@ JOBS = {
                   dict(t='우체국', xy=(1612, 183), font='bold', size=22, fill=(40, 40, 45)),
                   dict(t='KOREA POST', xy=(1613, 213), font='bold', size=10, fill=(70, 70, 75))], soft=1.3),
     4: dict(solid=[(974, 273, 1117, 300)],
-            text=[dict(t='도민과 함께하는 경남', xy=(984, 276), font='bold', size=17, fill=(250, 245, 245))]),
+            text=[dict(t='도민과 함께하는 경남', xy=(979, 277), font='bold', size=15, fill=(250, 245, 245))]),
+    8: dict(solid=[(1040, 186, 1222, 217)],                          # the same screen in the close-up (photo 8)
+            text=[dict(t='도민과 함께하는 경남', xy=(1046, 190), font='bold', size=20, fill=(250, 245, 245))]),
 }
 
 if __name__ == '__main__':
