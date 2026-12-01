@@ -121,7 +121,7 @@ for i in range(N):   # pass 2: stream full frames
     if len(buf) < W * H * 3: break
     f = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32)
     lg = []
-    fb = None; cur = []
+    fb = None; cur = []; handled = set()
     for k in REDRAW:
         if i not in TR[k]: continue
         A = TR[k][i]; diff, mask, ed, logo = globals()[f'diff{k}']
@@ -172,11 +172,14 @@ for i in range(N):   # pass 2: stream full frames
         V = np.ones((H, W), np.float32)
         for c in cur: V = V * c['val']
         clean = sum(c['we'] * (s / max(tot, 1e-6)) for c, s in zip(cur, sh))
-        f = soft * (1 - hard * V[..., None]) + clean * (hard * V[..., None])
-        for c, s in zip(cur, sh):
-            if c['logo']: lg.append((float(s), cv2.warpAffine(c['ed'], c['A'], (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)))
+        if hard > 0 or not any(c['logo'] for c in cur):
+            f = soft * (1 - hard * V[..., None]) + clean * (hard * V[..., None])
+            for c, s in zip(cur, sh):
+                if c['logo']: lg.append((float(s), cv2.warpAffine(c['ed'], c['A'], (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)))
+                handled.add(c['k'])
+        # logo photos (1, 2, 8) through cross-fades: handled below exactly as in the earlier cut (plan strengths)
     for k, al, A in plan.get(i, []):
-        if k in REDRAW: continue
+        if k in handled or k in ('15', '16'): continue
         diff, mask, ed, logo = globals()[f'diff{k}']
         wd = cv2.warpAffine(diff, A, (W, H), flags=cv2.INTER_LINEAR)
         wm = cv2.warpAffine(mask, A, (W, H), flags=cv2.INTER_LINEAR)
