@@ -15,8 +15,10 @@ OUT = ROOT / 'parts' / 'policy'
 TOTAL = float(sys.argv[1]) if len(sys.argv) > 1 else 54.77
 XF, FPS, W, H, S, ZOOM = 0.3, 30, 1920, 1080, 1.25, 0.04
 n = len(SRC)
-step = (TOTAL - XF) / n                              # start-to-start time of consecutive photos
-clip = step + XF
+FIRST = float(__import__('os').environ.get('FIRST_EXTRA', '1.0'))   # the first photo stays this much longer (it
+step = (TOTAL - XF - FIRST) / n                      # arrives under the film's 1 s dissolve); the others share the rest
+T0 = lambda k: 0.0 if k == 0 else FIRST + k * step  # photo k fully on screen from here
+dur = lambda k: (T0(k + 1) if k + 1 < n else TOTAL) - T0(k)
 print(f'{n} photos, {step:.3f} s per photo step')
 BW, BH = int(W * S), int(H * S)
 imgs = []
@@ -49,14 +51,15 @@ TXT, LOGO = lay('endmark_text.png'), lay('endmark_logo.png')
 sm = lambda v: float(np.clip(v, 0, 1)) ** 2 * (3 - 2 * float(np.clip(v, 0, 1)))
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                         '-c:v', 'libx264', '-crf', '14', '-preset', 'medium', '-pix_fmt', 'yuv420p', str(OUT / 'montage.mp4')], stdin=subprocess.PIPE)
-start = lambda k: max(0.0, k * step - XF)          # photo k fades in from here (its zoom starts here too)
+start = lambda k: max(0.0, T0(k) - XF)             # photo k fades in from here (its zoom starts here too)
+clip = lambda k: dur(k) + (XF if k else 0.0)
 for i in range(N):
     t = i / FPS
-    k = min(n - 1, int(t / step))                    # photo fully on screen (photo k+1 fades in over its last XF)
-    out = view(k, (t - start(k)) / clip)
+    k = max(j for j in range(n) if T0(j) <= t)       # photo fully on screen (photo k+1 fades in over its last XF)
+    out = view(k, (t - start(k)) / clip(k))
     if k + 1 < n and t >= start(k + 1):               # dissolve into the next photo
         w = (t - start(k + 1)) / XF
-        out = out * (1 - w) + view(k + 1, (t - start(k + 1)) / clip) * w
+        out = out * (1 - w) + view(k + 1, (t - start(k + 1)) / clip(k + 1)) * w
     w = sm((t - (TOTAL - END)) / (END - 0.8))
     if w > 0:
         A = np.clip(w * (1.3 - 0.6 * RAD) + w * w * 0.6 * RAD, 0, 1)

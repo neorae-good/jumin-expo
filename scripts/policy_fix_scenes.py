@@ -52,7 +52,7 @@ def build(name, shots):
         t += s['length']
     out = P / f'fixed_{name}.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', *ins, '-filter_complex', ';'.join(fc) + f';[{prev}]format=yuv420p[v]', '-map', '[v]',
-                    '-t', f'{total:.4f}', '-c:v', 'libx264', '-crf', '14', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-r', '30', str(out)], check=True)
+                    '-t', f'{total:.4f}', '-c:v', 'libx264', '-crf', '14', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-r', '30', str(out)], check=True)
     print(f'ok {out.name}: {n} shots, {n - 1} dissolves, {total:.3f} s (file {dur(out):.3f})')
 
 
@@ -87,8 +87,8 @@ if '3' in which:   # activities: the volunteers-walking shot is a Grok re-take
     build('s3', [shot(v, 0, 10.067, 10.067), shot(G / 'p_walk_1.mp4', 0, 14.367 - 10.067, 14.367 - 10.067),
                  shot(v, 14.367, 20.133, 20.133 - 14.367), shot(v, 20.133, 35.2, 35.2 - 20.133), shot(v, 35.2, D, D - 35.2)])
 if '4' in which:   # cases: Grok road-work shot, the three cases with their (narration-driven) speeds, Grok post-office ending
-    # kiosk side letters blurred (policy_kiosk_blur.py), then the clean screen UI put in (policy_kiosk_screen.py)
-    v = next(V / f for f in ('policy_scene4_fix2.mp4', 'policy_scene4_fix.mp4', 'policy_scene4.mp4') if (V / f).exists())
+    # kiosk side letters blurred (policy_kiosk_blur.py); the screen keeps its original picture (producer's choice)
+    v = next(V / f for f in ('policy_scene4_fix.mp4', 'policy_scene4.mp4') if (V / f).exists())
     D = dur(V / 'policy_scene4.mp4')
     # per-case speeds: the same rule as make_policy_full.py (footage slows only when its narration is longer)
     d4 = {i: dur(ROOT / 'narr' / 'policy4_p' / 'kyle' / f'{i}.wav') for i in ('U01', 'U02a', 'T02b', 'T03a', 'U03')}

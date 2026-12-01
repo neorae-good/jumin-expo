@@ -123,7 +123,7 @@ if '--track-only' in sys.argv:
     sys.exit()
 dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(SRC), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
-                       '-c:v', 'libx264', '-crf', '12', '-preset', 'medium', '-pix_fmt', 'yuv420p', str(OUT)], stdin=subprocess.PIPE)
+                       '-c:v', 'libx264', '-crf', '12', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(OUT)], stdin=subprocess.PIPE)
 diff = patch.astype(np.float32) - ref.astype(np.float32)
 BOX = np.float32([[CHAM[0] - 8, CHAM[1] - 8], [CHAM[2] + 8, CHAM[1] - 8], [CHAM[2] + 8, CHAM[3] + 8], [CHAM[0] - 8, CHAM[3] + 8]])
 ALPHA, INK = make_patch.alpha, make_patch.ink
