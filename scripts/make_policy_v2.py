@@ -89,7 +89,8 @@ env = dict(os.environ, NARR_LIGHT='1', CARVE_TARGET='14', CARVE_MAX='12', MUSIC_
            NARR_SCRIPT='narr/policy/lines_v2_kyle.json', NARR_DIR='narr/policy_full_p', BGM_FADE=f'{total - 3.5},{total}')
 subprocess.run([sys.executable, str(ROOT / 'scripts' / 'mix9.py'), vn, 'policy_v2_kyle', 'off', '0.4', 'bgm_policy_v2.wav'],
                env=env, check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
-OUT = ROOT / 'deliverables' / 'policy' / '생활공감정책_참여단_kyle_미리보기.mp4'
+SCREEN = os.environ.get('SCREEN') == '1'     # screening copy: crf 17 picture, 320 kbps sound (the usual copy is the preview)
+OUT = ROOT / 'deliverables' / 'policy' / f"생활공감정책_참여단_kyle_{'상영용' if SCREEN else '미리보기'}.mp4"
 if os.environ.get('AUDIO_ONLY'):
     tmp = OUT.with_suffix('.tmp.mp4')
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(OUT), '-i', str(ROOT / 'audio' / 'master_mix9_policy_v2_kyle.wav'), '-map', '0:v',
@@ -123,12 +124,16 @@ for i, x in enumerate(cl, 1):
     for cut in (B3, B4, B5, BE):
         if x['t'] < cut: b = min(b, cut + 0.25); break
     b = min(b, x['t'] + x['dur'] + 0.6)
-    inputs += ['-loop', '1', '-framerate', '30', '-t', str(total), '-i', str(P / f"cap_{x['id']}.png")]
-    fc.append(f"[{NV + i - 1}:v]format=rgba,fade=t=in:st={a:.2f}:d=0.25:alpha=1,fade=t=out:st={b - 0.25:.2f}:d=0.25:alpha=1[c{i}]")
+    # each caption image exists only while it is on screen (shifted to its start): far faster than 47 full-length
+    # overlays, same picture
+    inputs += ['-loop', '1', '-framerate', '30', '-t', f'{b - a + 0.1:.3f}', '-i', str(P / f"cap_{x['id']}.png")]
+    fc.append(f"[{NV + i - 1}:v]format=rgba,fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st={b - a - 0.25:.2f}:d=0.25:alpha=1,"
+              f"setpts=PTS-STARTPTS+{a:.3f}/TB[c{i}]")
     fc.append(f'[{prev}][c{i}]overlay=eof_action=pass[o{i}]'); prev = f'o{i}'
 fc.append(f'[{prev}]format=yuv420p[v]' if MONTAGE else f'[{prev}]fade=t=out:st={total - 1.0}:d=1.0,format=yuv420p[v]')   # the montage ends on its own white end mark
 subprocess.run(['ffmpeg', '-v', 'error', '-y', *inputs, '-i', str(ROOT / 'audio' / 'master_mix9_policy_v2_kyle.wav'),
                 '-filter_complex', ';'.join(fc), '-map', '[v]', '-map', f"{inputs.count('-i')}:a", '-t', str(total),
-                '-c:v', 'libx264', '-b:v', '10M', '-maxrate', '14M', '-bufsize', '20M', '-preset', 'veryfast',
-                '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(OUT)], check=True)
+                *(['-c:v', 'libx264', '-crf', '17', '-preset', 'medium', '-pix_fmt', 'yuv420p'] if SCREEN else
+                  ['-c:v', 'libx264', '-b:v', '10M', '-maxrate', '14M', '-bufsize', '20M', '-preset', 'veryfast']),
+                '-c:a', 'aac', '-b:a', '320k' if SCREEN else '192k', '-movflags', '+faststart', str(OUT)], check=True)
 print('ok', OUT, total, 's')
