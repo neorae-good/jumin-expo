@@ -61,6 +61,7 @@ for k, sp in SPEC.items():
         A = res[i][1].copy(); A[:, 2] *= S
         plan.setdefault(i, []).append((k, float(np.clip(al, 0, 1)), A))
     globals()[f'diff{k}'] = (diff, mask, ed.astype(np.float32), any(r[4] == 'erase' for r in sp['regions']))
+    globals()[f'ref{k}'] = ref.astype(np.float32)
     print(f'photo {k}: frames {lo / fps:.2f}-{hi / fps:.2f} s, full {a0 / fps:.2f}-{a1 / fps:.2f} s, best match {cc.max():.3f}', flush=True)
 # rewritten text (photos 2, 8, 15, 16) must sit on the photo to the pixel, which the coarse (1/4 size) ECC does not
 # guarantee while the slideshow zooms: there, each frame's transform is re-estimated from SIFT features around the
@@ -107,7 +108,23 @@ for i in range(N):   # pass 2: stream full frames
             A = refine(k, fg, A)
         wd = cv2.warpAffine(diff, A, (W, H), flags=cv2.INTER_LINEAR)
         wm = cv2.warpAffine(mask, A, (W, H), flags=cv2.INTER_LINEAR)
-        f += wd * (wm * al)[..., None]
+        if k in REFINE:
+            # rewritten text: how strongly this photo is on screen is measured in the frame itself (slope of the frame
+            # against the warped reference around the edit; the other photo of a cross-fade is uncorrelated with it),
+            # then the old photo's share there is swapped for the edited one; once it is (nearly) alone on screen the
+            # edited picture simply replaces the area, so no trace of the old letters is left
+            wr = cv2.warpAffine(globals()[f'ref{k}'], A, (W, H), flags=cv2.INTER_LINEAR)
+            we = cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR)
+            sel = (wm > 0.5) & (LOGO < 0.05)              # not the screen-fixed logo spot (handled below)
+            if sel.sum() > 200:
+                fr_, rr_ = f[sel].ravel(), wr[sel].ravel()
+                w_ = float(np.clip(np.cov(fr_, rr_)[0, 1] / max(1e-6, np.var(rr_)), 0, 1))
+                hard = float(np.clip((w_ - 0.9) / 0.08, 0, 1))
+                soft = f + (we - wr) * w_
+                wt = wm * (1 - LOGO)
+                f = f * (1 - wt[..., None]) + (soft * (1 - hard) + we * hard) * wt[..., None]
+        else:
+            f += wd * (wm * al)[..., None]
         if logo:   # the newspaper logo is burned in at a fixed screen spot: there, show the moving photo(s) without it
             lg.append((al, cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)))
     if lg:   # weights normalised: the logo spot is always fully covered, also during the cross-fades
