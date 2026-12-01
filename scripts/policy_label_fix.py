@@ -35,7 +35,7 @@ def locate(k, f, kf, df):
     if df is None: return None
     m = [a for a, b in bf.knnMatch(dr, df, k=2) if a.distance < 0.75 * b.distance]
     if len(m) < 12: return None
-    A, inl = cv2.estimateAffinePartial2D(np.float32([kr[x.queryIdx].pt for x in m]), np.float32([kf[x.trainIdx].pt for x in m]),
+    A, inl = cv2.estimateAffine2D(np.float32([kr[x.queryIdx].pt for x in m]), np.float32([kf[x.trainIdx].pt for x in m]),
                                          method=cv2.RANSAC, ransacReprojThreshold=2.0)
     if A is None or inl.sum() < 12: return None
     return A.astype(np.float32)
@@ -51,21 +51,26 @@ while True:
     if TA * FPS <= i <= TB * FPS:
         f = np.frombuffer(b, np.uint8).reshape(H, W, 3).astype(np.float32)
         g8 = gry(np.clip(f, 0, 255).astype(np.uint8)); kf, df = sift.detectAndCompute(g8, None)
-        done = []
+        # photos 2 and 8 show the same screen: only the better-fitting one places the label (two would double it)
+        best = None
         for k in PH:
             A = locate(k, f, kf, df)
             if A is None: continue
             _, ref, fix, lab, ring = P[k]
-            wr = cv2.warpAffine(ref, A, (W, H)); wf = cv2.warpAffine(fix, A, (W, H))
-            wl = cv2.warpAffine(lab, A, (W, H)); wg = cv2.warpAffine(ring, A, (W, H)) > 0.5
-            if wg.sum() < 300 or wl.max() < 0.5: continue
-            fr_, rr_ = f[wg].ravel(), wr[wg].ravel()
-            if np.corrcoef(fr_, rr_)[0, 1] < 0.5: continue          # not this photo there after all
+            wg = cv2.warpAffine(ring, A, (W, H)) > 0.5
+            if wg.sum() < 300 or cv2.warpAffine(lab, A, (W, H)).max() < 0.5: continue
+            wr = cv2.warpAffine(ref, A, (W, H)); fr_, rr_ = f[wg].ravel(), wr[wg].ravel()
+            c = np.corrcoef(fr_, rr_)[0, 1]
+            if c >= 0.5 and (best is None or c > best[0]): best = (c, k, A, wr, fr_, rr_)
+        done = []
+        if best is not None:
+            c, k, A, wr, fr_, rr_ = best; _, ref, fix, lab, ring = P[k]
+            wf = cv2.warpAffine(fix, A, (W, H)); wl = cv2.warpAffine(lab, A, (W, H))
             w_ = float(np.clip(np.cov(fr_, rr_)[0, 1] / max(1e-6, np.var(rr_)), 0, 1))
-            hard = float(np.clip((w_ - 0.88) / 0.08, 0, 1))
+            hard = float(np.clip((w_ - 0.7) / 0.12, 0, 1))
             soft = f + (wf - wr) * w_
             f = f * (1 - wl[..., None]) + (soft * (1 - hard) + wf * hard) * wl[..., None]
-            done.append(f'{k}:{w_:.2f}')
+            done.append(f'{k}:{w_:.2f}/{c:.2f}')
         log.append(f'{i / FPS:.2f} ' + ' '.join(done)); b = np.clip(f, 0, 255).astype(np.uint8).tobytes()
     enc.stdin.write(b); i += 1
 enc.stdin.close(); enc.wait()
