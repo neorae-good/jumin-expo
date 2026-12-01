@@ -45,6 +45,8 @@ def make_patch(ref):
     a[py:py + alpha.shape[0], px:px + alpha.shape[1]] = reg * (1 - alpha[..., None]) + inkc * alpha[..., None]
     out = np.clip(a, 0, 255).astype(np.uint8)
     m = np.zeros(g.shape, np.float32); m[y0 - 6:y1 + 6, x0 - 6:x1 + 6] = 1; m = cv2.GaussianBlur(m, (0, 0), 3)
+    af = np.zeros(g.shape, np.float32); af[py:py + alpha.shape[0], px:px + alpha.shape[1]] = alpha
+    make_patch.alpha, make_patch.ink = af, inkc
     return out, m
 
 
@@ -61,36 +63,99 @@ ref = frames[ir]
 patch, pmask = make_patch(ref)
 if '--still' in sys.argv:
     from PIL import Image; Image.fromarray(patch).save(T / 'fixed_p6.png'); Image.fromarray(ref).save(T / 'p6.png'); sys.exit()
+# tracking: SIFT features of the sign (its brush strokes) matched straight to the reference frame, similarity
+# transform by RANSAC; a frame is edited only when the match is solid AND the warped reference sign really fits
+# the frame there (no patch ever floats over the wrong place)
 x0, y0, x1, y1 = SIGN
-tm = np.zeros((H, W), np.uint8); tm[y0:y1, x0:x1] = 255
-gray = lambda f: cv2.GaussianBlur(cv2.cvtColor(f, cv2.COLOR_RGB2GRAY), (0, 0), 1.5).astype(np.float32) / 255
-gref = gray(ref); crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 80, 1e-5)
-track = {ir: (1.0, np.eye(2, 3, dtype=np.float32))}
-for step in (1, -1):
-    A = np.eye(2, 3, dtype=np.float32); j = ir + step
-    while i0 <= j <= i1:
-        try: cc, A1 = cv2.findTransformECC(gref, gray(frames[j]), A.copy(), cv2.MOTION_AFFINE, crit, tm, 5)
-        except cv2.error: break
-        if cc < 0.55: break
-        A = A1; track[j] = (cc, A.copy()); j += step
-ks = sorted(track); print(f'tracked {ks[0] / FPS:.2f}-{ks[-1] / FPS:.2f} s, min cc {min(track[k][0] for k in ks):.2f}')
+sm_ = np.zeros((H, W), np.uint8); sm_[y0:y1, x0:x1] = 255
+sift = cv2.SIFT_create(3000); bf = cv2.BFMatcher(); gry = lambda f: cv2.cvtColor(f, cv2.COLOR_RGB2GRAY)
+kr, dr = sift.detectAndCompute(gry(ref), sm_)
+gref = gry(ref).astype(np.float32)
+track = {}
+for j in sorted(frames):
+    kf, df = sift.detectAndCompute(gry(frames[j]), None)
+    if df is None: continue
+    m = [p for p, q in bf.knnMatch(dr, df, k=2) if p.distance < 0.75 * q.distance]
+    if len(m) < 8: continue
+    A, inl = cv2.estimateAffinePartial2D(np.float32([kr[p.queryIdx].pt for p in m]), np.float32([kf[p.trainIdx].pt for p in m]),
+                                         method=cv2.RANSAC, ransacReprojThreshold=3.0)
+    if A is None or inl.sum() < 8: continue
+    sc = np.hypot(A[0, 0], A[1, 0]); rot = np.degrees(np.arctan2(A[1, 0], A[0, 0]))
+    if not (0.6 < sc < 1.8 and abs(rot) < 25): continue
+    # verify: the warped reference glyph area must match the frame (normalised correlation)
+    wr = cv2.warpAffine(gref, A, (W, H)); wm = cv2.warpAffine((pmask > 0.5).astype(np.float32), A, (W, H)) > 0.5
+    if wm.sum() < 500: continue
+    fv, rv = gry(frames[j]).astype(np.float32)[wm], wr[wm]
+    ncc = np.corrcoef(fv, rv)[0, 1]
+    if ncc < 0.6: continue
+    track[j] = (float(ncc), A.astype(np.float32))
+# rising / sinking ends (motion blur, partly behind heads): follow the glyph outward from the matched span by
+# template matching (translation; scale and rotation from the neighbouring match)
+cx0, cy0, cx1, cy1 = CHAM[0] - 10, CHAM[1] - 10, CHAM[2] + 10, CHAM[3] + 10
+tpl0 = gref[cy0:cy1, cx0:cx1]
+for direction in (-1, 1):
+    ks = sorted(track); j = ks[0] - 1 if direction < 0 else ks[-1] + 1
+    A = track[ks[0] if direction < 0 else ks[-1]][1].copy(); dx = dy = 0; miss = 0
+    while j in frames:
+        sc = np.hypot(A[0, 0], A[1, 0])
+        tpl = cv2.resize(tpl0, None, fx=sc, fy=sc)
+        # predicted top-left of the glyph box in this frame
+        px, py = (A @ np.float32([cx0, cy0, 1])).astype(int)
+        R = 70; g = gry(frames[j]).astype(np.float32)
+        wx0, wy0 = max(0, px - R), max(0, py - R)
+        win = g[wy0:min(H, py + tpl.shape[0] + R), wx0:min(W, px + tpl.shape[1] + R)]
+        if win.shape[0] < tpl.shape[0] or win.shape[1] < tpl.shape[1]: break
+        r = cv2.matchTemplate(win, tpl, cv2.TM_CCOEFF_NORMED); _, cc, _, loc = cv2.minMaxLoc(r)
+        if cc >= 0.35:
+            dx, dy = wx0 + loc[0] - px, wy0 + loc[1] - py; miss = 0
+        else:                                   # glyph mostly hidden: best match close to where it last was, else stay
+            miss += 1
+            if miss > 15: break
+            r2 = r[max(0, R - 25):R + 26, max(0, R - 25):R + 26]
+            if r2.size and r2.max() > 0.12:
+                _, _, _, l2 = cv2.minMaxLoc(r2); dx, dy = wx0 + max(0, R - 25) + l2[0] - px, wy0 + max(0, R - 25) + l2[1] - py
+            else: dx = dy = 0
+        A[0, 2] += dx; A[1, 2] += dy
+        track[j] = (float(cc), A.copy()); j += direction
+ks = sorted(track); print(f'sign matched in {len(ks)} of {len(frames)} frames:', ' '.join(f'{k / FPS:.2f}' for k in ks))
+if '--track-only' in sys.argv:
+    for k in ks[-30:]: print(k, round(k / FPS, 2), round(track[k][0], 2), track[k][1][:, 2].round(1), (track[k][1] @ np.float32([CHAM[0], CHAM[1], 1])).round())
+    sys.exit()
 dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(SRC), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                        '-c:v', 'libx264', '-crf', '12', '-preset', 'medium', '-pix_fmt', 'yuv420p', str(OUT)], stdin=subprocess.PIPE)
 diff = patch.astype(np.float32) - ref.astype(np.float32)
+BOX = np.float32([[CHAM[0] - 8, CHAM[1] - 8], [CHAM[2] + 8, CHAM[1] - 8], [CHAM[2] + 8, CHAM[3] + 8], [CHAM[0] - 8, CHAM[3] + 8]])
+ALPHA, INK = make_patch.alpha, make_patch.ink
 for i in range(N):
     b = dec.stdout.read(W * H * 3)
     if i in track:
-        f = np.frombuffer(b, np.uint8).reshape(H, W, 3).astype(np.float32)
+        # per frame: inside the glyph box, only the sign's own paper (bright, colourless, with the strokes it encloses)
+        # is touched, so heads or hands in front stay; the old strokes there are filled with paper, then 공 is drawn
+        f = np.frombuffer(b, np.uint8).reshape(H, W, 3).copy()
         A = track[i][1]
-        # warp the edited patch itself (not a difference) where the old glyph was: the new glyph replaces it
-        wp = cv2.warpAffine(patch, A, (W, H), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP if False else cv2.INTER_LINEAR)
-        wm = cv2.warpAffine(pmask, A, (W, H), flags=cv2.INTER_LINEAR)
-        # brightness follows the current frame (lighting/cross-fades): scale by the local paper level ratio
-        wr = cv2.warpAffine(ref, A, (W, H), flags=cv2.INTER_LINEAR).astype(np.float32)
-        sel = wm > 0.9
-        k = (f[sel].mean(0) / max(1, wr[sel].mean())) if sel.any() else 1
-        f = f * (1 - wm[..., None]) + np.clip(wp * (f[sel].mean(0) / np.maximum(1, wr[sel].mean(0))) if sel.any() else wp, 0, 255) * wm[..., None]
-        b = np.clip(f, 0, 255).astype(np.uint8).tobytes()
+        # glyph mostly hidden (weak match): its position is less sure, so the erase box reaches higher up the sign
+        bx = cv2.transform((BOX + ([[0, -45], [0, -45], [0, 0], [0, 0]] if track[i][0] < 0.35 else 0)).astype(np.float32)[None], A)[0]
+        X0, Y0 = np.maximum(0, bx.min(0).astype(int) - 12); X1, Y1 = np.minimum([W, H], bx.max(0).astype(int) + 12)
+        if X1 - X0 < 20 or Y1 - Y0 < 20: enc.stdin.write(b); continue
+        roi = f[Y0:Y1, X0:X1]
+        box = np.zeros(roi.shape[:2], np.uint8); cv2.fillConvexPoly(box, (bx - [X0, Y0]).astype(np.int32), 1)
+        hsv = cv2.cvtColor(roi, cv2.COLOR_RGB2HSV)
+        paper = ((hsv[..., 2] > 150) & (hsv[..., 1] < 50)).astype(np.uint8)
+        sign = cv2.morphologyEx(paper, cv2.MORPH_CLOSE, np.ones((19, 19), np.uint8))
+        cs, _ = cv2.findContours(sign, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        sign = np.zeros_like(sign); cv2.drawContours(sign, [c for c in cs if cv2.contourArea(c) > 400], -1, 1, -1)
+        sign = cv2.erode(sign, np.ones((3, 3), np.uint8))
+        reg = (sign & box).astype(np.uint8)
+        g = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        if reg.sum() < 200: enc.stdin.write(b); continue
+        pl = np.percentile(g[reg > 0], 80)
+        ink = ((g < pl - 35) & (reg > 0)).astype(np.uint8) * 255
+        ink = cv2.dilate(ink, np.ones((5, 5), np.uint8)) & (reg * 255)
+        roi = cv2.inpaint(roi, ink, 5, cv2.INPAINT_TELEA)
+        wa = cv2.warpAffine(ALPHA, A, (W, H))[Y0:Y1, X0:X1] * cv2.GaussianBlur(reg.astype(np.float32), (0, 0), 1)
+        gain = pl / max(1.0, np.percentile(cv2.cvtColor(ref, cv2.COLOR_RGB2GRAY)[CHAM[1]:CHAM[3], CHAM[0]:CHAM[2]], 80))
+        roi = roi.astype(np.float32) * (1 - wa[..., None]) + np.clip(INK * gain, 0, 255) * wa[..., None]
+        f[Y0:Y1, X0:X1] = np.clip(roi, 0, 255).astype(np.uint8); b = f.tobytes()
     enc.stdin.write(b)
 enc.stdin.close(); enc.wait(); print('ok', OUT.name, N, 'frames')

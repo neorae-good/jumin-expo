@@ -62,6 +62,35 @@ for k, sp in SPEC.items():
         plan.setdefault(i, []).append((k, float(np.clip(al, 0, 1)), A))
     globals()[f'diff{k}'] = (diff, mask, ed.astype(np.float32), any(r[4] == 'erase' for r in sp['regions']))
     print(f'photo {k}: frames {lo / fps:.2f}-{hi / fps:.2f} s, full {a0 / fps:.2f}-{a1 / fps:.2f} s, best match {cc.max():.3f}', flush=True)
+# rewritten text (photos 2, 8, 15, 16) must sit on the photo to the pixel, which the coarse (1/4 size) ECC does not
+# guarantee while the slideshow zooms: there, each frame's transform is re-estimated from SIFT features around the
+# edited areas, matched straight to the reference (RANSAC affine), falling back to the ECC one
+REFINE = {'2', '8', '15', '16'}
+sift = cv2.SIFT_create(3000); bfm = cv2.BFMatcher()
+KP = {}
+for k in SPEC:
+    if k not in REFINE: continue
+    diff, mask, _, _ = globals()[f'diff{k}']
+    near = cv2.dilate((mask > 0.1).astype(np.uint8), np.ones((301, 301), np.uint8))
+    ref = cv2.cvtColor(cv2.imread(str(D / SPEC[k]['ref'])), cv2.COLOR_BGR2GRAY)
+    KP[k] = sift.detectAndCompute(ref, near)
+
+
+def refine(k, frame_gray, A):
+    kr, dr = KP[k]
+    kf, df = sift.detectAndCompute(frame_gray, None)
+    if df is None or dr is None: return A
+    m = [a for a, b in bfm.knnMatch(dr, df, k=2) if a.distance < 0.75 * b.distance]
+    if len(m) < 12: return A
+    B, inl = cv2.estimateAffine2D(np.float32([kr[x.queryIdx].pt for x in m]), np.float32([kf[x.trainIdx].pt for x in m]),
+                                  method=cv2.RANSAC, ransacReprojThreshold=2.0)
+    if B is None or inl.sum() < 12: return A
+    # sanity: the refined transform must stay near the coarse one (no jump to the other photo of a cross-fade)
+    pts = np.float32([[400, 300], [1200, 300], [800, 800]])
+    if np.abs(cv2.transform(pts[None], B) - cv2.transform(pts[None], A)).max() > 80: return A
+    return B.astype(np.float32)
+
+
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', '30', '-i', '-',
                         '-c:v', 'libx264', '-crf', '12', '-preset', 'medium', '-pix_fmt', 'yuv420p', str(OUT)], stdin=subprocess.PIPE)
 dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(SRC), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
@@ -70,8 +99,12 @@ for i in range(N):   # pass 2: stream full frames
     if len(buf) < W * H * 3: break
     f = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32)
     lg = []
+    fg = None
     for k, al, A in plan.get(i, []):
         diff, mask, ed, logo = globals()[f'diff{k}']
+        if k in REFINE:
+            if fg is None: fg = cv2.cvtColor(np.clip(f, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY)
+            A = refine(k, fg, A)
         wd = cv2.warpAffine(diff, A, (W, H), flags=cv2.INTER_LINEAR)
         wm = cv2.warpAffine(mask, A, (W, H), flags=cv2.INTER_LINEAR)
         f += wd * (wm * al)[..., None]
