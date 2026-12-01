@@ -66,7 +66,7 @@ for k, sp in SPEC.items():
 # rewritten text (photos 2, 8, 15, 16) must sit on the photo to the pixel, which the coarse (1/4 size) ECC does not
 # guarantee while the slideshow zooms: there, each frame's transform is re-estimated from SIFT features around the
 # edited areas, matched straight to the reference (RANSAC affine), falling back to the ECC one
-REFINE = {'2', '8', '15', '16'}
+REFINE = {'15', '16'}   # photos 2 and 8 (red screen label): scripts/policy_label_fix.py
 sift = cv2.SIFT_create(3000); bfm = cv2.BFMatcher()
 KP = {}
 for k in SPEC:
