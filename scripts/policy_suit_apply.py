@@ -121,24 +121,51 @@ for i in range(N):   # pass 2: stream full frames
     if len(buf) < W * H * 3: break
     f = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32)
     lg = []
+    fb = None; cur = []
     for k in REDRAW:
         if i not in TR[k]: continue
         A = TR[k][i]; diff, mask, ed, logo = globals()[f'diff{k}']
         wr = cv2.warpAffine(globals()[f'ref{k}'], A, (W, H), flags=cv2.INTER_LINEAR)
-        we = cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR)
         val = cv2.GaussianBlur(cv2.erode(cv2.warpAffine(PIC[k], A, (W, H)), np.ones((7, 7), np.uint8)), (0, 0), 2)
         sel = (val > 0.99) & (LOGO < 0.01); sel[::2] = False; sel[:, ::2] = False
         if sel.sum() < 2000: continue
-        fb, wb = cv2.GaussianBlur(f, (0, 0), 4), cv2.GaussianBlur(wr, (0, 0), 4)
-        fr_, rr_ = fb[sel].ravel(), wb[sel].ravel()
-        if np.corrcoef(fr_, rr_)[0, 1] < 0.5: continue
-        w_ = float(np.clip(np.cov(fr_, rr_)[0, 1] / max(1e-6, np.var(rr_)), 0, 1))
-        hard = float(np.clip((w_ - 0.88) / 0.07, 0, 1))
-        if i % 15 == 0: print(f'  {i / fps:.2f} photo {k} share {w_:.2f}', flush=True)
-        wm = cv2.warpAffine(mask, A, (W, H), flags=cv2.INTER_LINEAR) * (1 - LOGO)
-        soft = f + (we - wr) * (w_ * wm)[..., None]
-        f = soft * (1 - hard * val[..., None]) + we * (hard * val[..., None])
-        if logo: lg.append((w_, cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)))
+        if fb is None: fb = cv2.GaussianBlur(f, (0, 0), 4)
+        wb = cv2.GaussianBlur(wr, (0, 0), 4)
+        if np.corrcoef(fb[sel].ravel(), wb[sel].ravel())[0, 1] < 0.5: continue
+        cur.append(dict(k=k, A=A, wr=wr, wb=wb, val=val, ed=ed, logo=logo, mask=mask,
+                        we=cv2.warpAffine(ed, A, (W, H), flags=cv2.INTER_LINEAR)))
+    if cur:
+        # shares of the photos on screen, solved together (frame = a * photo1 + b * photo2 during a cross-fade)
+        both = np.ones((H, W), bool)
+        for c in cur: both &= c['val'] > 0.99
+        sel = both & (LOGO < 0.01); sel[::2] = False; sel[:, ::2] = False
+        if sel.sum() >= 2000:
+            X = np.stack([c['wb'][sel].ravel() for c in cur] + [np.ones(sel.sum() * 3, np.float32)], 1)
+            sh = np.clip(np.linalg.lstsq(X, fb[sel].ravel(), rcond=None)[0][:len(cur)], 0, 1)
+        else: sh = np.zeros(len(cur))
+        if sel.sum() < 2000 or (len(cur) == 1 and sh[0] < 0.3):
+            for n_, c in enumerate(cur):               # one photo, or no common area: its own slope
+                s_ = (c['val'] > 0.99) & (LOGO < 0.01); s_[::2] = False; s_[:, ::2] = False
+                fr_, rr_ = fb[s_].ravel(), c['wb'][s_].ravel()
+                sh[n_] = float(np.clip(np.cov(fr_, rr_)[0, 1] / max(1e-6, np.var(rr_)), 0, 1))
+        tot = float(sum(sh))
+        # redraw only while ONE photo is alone on screen; through cross-fades the photos' own shares of the edited
+        # areas are swapped (and the logo spot covered) as before -- mixing two redrawn stills doubled people
+        hard = float(np.clip((sh[0] - 0.9) / 0.05, 0, 1)) if len(cur) == 1 else 0.0
+        if any(k_ != cur[0]['k'] for k_, _, _ in plan.get(i, []) if k_ not in REDRAW): hard = 0.0
+        if i % 15 == 0: print(f'  {i / fps:.2f} ' + ' '.join(f"photo {c['k']} share {s:.2f}" for c, s in zip(cur, sh)), flush=True)
+        # soft: each photo's own share of its edited areas swapped; hard (photos fully explain the frame): the
+        # frame is the clean stills mixed by their shares wherever they all cover it
+        soft = f.copy()
+        for c, s in zip(cur, sh):
+            wm = cv2.warpAffine(c['mask'], c['A'], (W, H), flags=cv2.INTER_LINEAR) * (1 - LOGO)
+            soft += (c['we'] - c['wr']) * (s * wm)[..., None]
+        V = np.ones((H, W), np.float32)
+        for c in cur: V = V * c['val']
+        clean = sum(c['we'] * (s / max(tot, 1e-6)) for c, s in zip(cur, sh))
+        f = soft * (1 - hard * V[..., None]) + clean * (hard * V[..., None])
+        for c, s in zip(cur, sh):
+            if c['logo']: lg.append((float(s), cv2.warpAffine(c['ed'], c['A'], (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)))
     for k, al, A in plan.get(i, []):
         if k in REDRAW: continue
         diff, mask, ed, logo = globals()[f'diff{k}']
