@@ -129,6 +129,6 @@ for i, x in enumerate(cl, 1):
 fc.append(f'[{prev}]format=yuv420p[v]' if MONTAGE else f'[{prev}]fade=t=out:st={total - 1.0}:d=1.0,format=yuv420p[v]')   # the montage ends on its own white end mark
 subprocess.run(['ffmpeg', '-v', 'error', '-y', *inputs, '-i', str(ROOT / 'audio' / 'master_mix9_policy_v2_kyle.wav'),
                 '-filter_complex', ';'.join(fc), '-map', '[v]', '-map', f"{inputs.count('-i')}:a", '-t', str(total),
-                '-c:v', 'libx264', '-b:v', '8M', '-maxrate', '10M', '-bufsize', '16M', '-preset', 'medium',
+                '-c:v', 'libx264', '-b:v', '10M', '-maxrate', '14M', '-bufsize', '20M', '-preset', 'veryfast',
                 '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(OUT)], check=True)
 print('ok', OUT, total, 's')
