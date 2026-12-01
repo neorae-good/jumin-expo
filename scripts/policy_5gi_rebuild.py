@@ -1,77 +1,90 @@
-# 생활공감정책 film, scene 2, 5기 section (25.133-35.2 s): rebuilt from the three cleaned stills (newspaper logo removed,
-# red screen label rewritten) as ONE continuous camera move: the three photos were taken from the same spot, so they
-# are aligned to each other (SIFT, similarity) and a single slow push-in runs from the wide photo to the close-up,
-# with the photos dissolving into each other on that shared framing. Nothing is pasted onto moving footage, so
-# nothing can slide or double. Timing follows the original section.
+# 생활공감정책 film, scene 2, 5기 section (25.133-35.2 s): every frame is redrawn from the three cleaned stills
+# (newspaper logo removed, red screen label rewritten) with the ORIGINAL framing and timing: per frame, each photo's
+# placement is measured in the original video (SIFT features matched to that photo's reference frame, RANSAC
+# affine, smoothed over time) and which photo is on screen (and the mix during a dissolve) is measured too.
+# Nothing is pasted onto moving footage, so nothing can slide or double.
 #   python3 scripts/policy_5gi_rebuild.py   src_video/policy_scene2_edit3.mp4 -> src_video/policy_scene2_edit4.mp4
 import subprocess
 from pathlib import Path
 import numpy as np, cv2
-from PIL import Image
-from scipy.interpolate import PchipInterpolator
 
 ROOT = Path(__file__).resolve().parents[1]
+ORIG = ROOT / 'src_video' / 'policy_scene2.mp4'
 SRC, OUT = ROOT / 'src_video' / 'policy_scene2_edit3.mp4', ROOT / 'src_video' / 'policy_scene2_edit4.mp4'
 P = ROOT / 'parts' / 'policy'
 W, H, FPS = 1620, 1080, 30
-T0, T1, XF = 25.133, 35.2, 1.0
-X0, X1 = 79, 1540                                   # picture area of the stills (black side bars outside)
+T0, T1 = 25.133, 35.2
 rgb = lambda p: cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
-S1, S2, S8 = rgb(P / 'suit' / 'edit1_logo_only.png'), rgb(P / 'txt' / 'fixed_p4.png'), rgb(P / 'txt' / 'fixed_p8.png')
-sift = cv2.SIFT_create(6000); bf = cv2.BFMatcher()
-
-
-def align(a, b):
-    """similarity mapping still a -> still b (3x3)"""
-    ka, da = sift.detectAndCompute(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), None)
-    kb, db = sift.detectAndCompute(cv2.cvtColor(b, cv2.COLOR_RGB2GRAY), None)
-    m = [x for x, y in bf.knnMatch(da, db, k=2) if x.distance < 0.7 * y.distance]
-    A, _ = cv2.estimateAffinePartial2D(np.float32([ka[x.queryIdx].pt for x in m]), np.float32([kb[x.trainIdx].pt for x in m]),
-                                       method=cv2.RANSAC, ransacReprojThreshold=3)
-    return np.vstack([A, [0, 0, 1]])
-
-
-M2, M8 = align(S2, S1), align(S8, S1)               # photo -> photo-1 coordinates
-# photo 1's red screen label is garbled too: take the rewritten one from photo 2 (same screen)
-lab = np.zeros((H, W), np.float32); lab[268:305, 968:1124] = 1
-lw = cv2.GaussianBlur(cv2.warpAffine(lab, M2[:2], (W, H)), (0, 0), 1.5)[..., None]
-S1 = (S1 * (1 - lw) + cv2.warpAffine(S2, M2[:2], (W, H), flags=cv2.INTER_CUBIC) * lw).astype(np.uint8)
-Image.fromarray(S1).save(P / 'txt' / 'fixed_p1_5gi.png')
-# camera (photo-1 coordinates): centre and height of the 3:2 view; each photo is only seen inside its own picture
-inner = lambda M: (lambda c: ((c[:, 0].min() + c[:, 0].max()) / 2, (c[:, 1].min() + c[:, 1].max()) / 2,
-                              min(c[:, 1].max() - c[:, 1].min(), (c[:, 0].max() - c[:, 0].min()) / 1.5)))(
-    cv2.transform(np.float32([[[X0 + 4, 4], [X1 - 4, 4], [X1 - 4, H - 4], [X0 + 4, H - 4]]]), M[:2])[0])
-c1, c2, c8 = inner(np.eye(3)), inner(M2), inner(M8)
-KT = [T0, 29.0, 31.6, T1]
-KC = [c1, (c2[0], c2[1], c2[2] * 0.97), (c8[0], c8[1], c8[2] * 0.97), (c8[0], c8[1], c8[2] * 0.97 / 1.05)]
-fx, fy = PchipInterpolator(KT, [k[0] for k in KC]), PchipInterpolator(KT, [k[1] for k in KC])
-fh = PchipInterpolator(KT, np.log([k[2] for k in KC]))
-print('views (cx, cy, h):', [tuple(round(float(v)) for v in k) for k in KC])
-PH = [(S1, np.eye(3), T0, 29.0), (S2, M2, 30.0, 31.6), (S8, M8, 32.6, T1)]   # still, mapping, alone from, until
-IMS = [Image.fromarray(s) for s, _, _, _ in PH]
-
-
-def view(k, t):
-    h = float(np.exp(fh(t))); s = h / H; cx, cy = float(fx(t)), float(fy(t))
-    C = np.array([[s, 0, cx - s * W / 2], [0, s, cy - s * H / 2], [0, 0, 1]])   # output -> photo-1
-    Mx = np.linalg.inv(PH[k][1]) @ C                                         # output -> photo k
-    return np.asarray(IMS[k].transform((W, H), Image.AFFINE, tuple(Mx[:2].ravel()), resample=Image.BICUBIC), np.float32)
-
-
-sm = lambda v: float(np.clip(v, 0, 1)) ** 2 * (3 - 2 * float(np.clip(v, 0, 1)))
+# reference frame (as in the original video) and its cleaned version; photo 1's label is taken from photo 2's
+PH = {'1': (rgb(P / 'suit' / 'ref1.png'), rgb(P / 'txt' / 'fixed_p1_5gi.png')),
+      '2': (rgb(P / 'suit' / 'ref2.png'), rgb(P / 'txt' / 'fixed_p4.png')),
+      '8': (rgb(P / 'suit' / 'ref8.png'), rgb(P / 'txt' / 'fixed_p8.png'))}
+LOGO = np.zeros((H, W), np.uint8); LOGO[835:1065, 1190:1525] = 1       # the burned-in logo (not part of any photo)
+sift = cv2.SIFT_create(4000); bf = cv2.BFMatcher()
+gry = lambda a: cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+KP = {k: sift.detectAndCompute(gry(r), (1 - LOGO) * 255) for k, (r, _) in PH.items()}
+PIC = {k: cv2.erode((r.max(2) > 14).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(np.float32) for k, (r, _) in PH.items()}
+i0, i1 = int(np.ceil(T0 * FPS - 1e-6)), int(np.ceil(T1 * FPS - 1e-6))
+raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(ORIG), '-vf', f'select=between(n\\,{i0}\\,{i1 - 1})', '-vsync', '0',
+                      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True).stdout
+FR = np.frombuffer(raw, np.uint8).reshape(-1, H, W, 3); assert len(FR) == i1 - i0, len(FR)
+TR = {k: {} for k in PH}
+for n, f in enumerate(FR):
+    kf, df = sift.detectAndCompute(gry(f), (1 - LOGO) * 255)
+    for k in PH:
+        kr, dr = KP[k]
+        m = [a for a, b in bf.knnMatch(dr, df, k=2) if a.distance < 0.75 * b.distance]
+        if len(m) < 25: continue
+        A, inl = cv2.estimateAffine2D(np.float32([kr[x.queryIdx].pt for x in m]), np.float32([kf[x.trainIdx].pt for x in m]),
+                                      method=cv2.RANSAC, ransacReprojThreshold=2.0)
+        if A is not None and inl.sum() >= 25: TR[k][n] = A
+for k in PH:                                          # smooth each run of consecutive frames
+    ks = sorted(TR[k]); runs, cur = [], []
+    for n in ks:
+        if cur and n != cur[-1] + 1: runs.append(cur); cur = []
+        cur.append(n)
+    if cur: runs.append(cur)
+    for run in runs:
+        Pm = np.array([TR[k][n].ravel() for n in run]); pad = np.pad(Pm, ((3, 3), (0, 0)), mode='edge')
+        for n, v in zip(run, [pad[j:j + 7].mean(0) for j in range(len(run))]): TR[k][n] = v.reshape(2, 3).astype(np.float32)
+    print(f'photo {k}: placed in {len(TR[k])} frames', flush=True)
+out_frames = []
+log = []
+for n, f in enumerate(FR):
+    f = f.astype(np.float32); fb = cv2.GaussianBlur(f, (0, 0), 4)
+    cand = []
+    for k, (r, c) in PH.items():
+        if n not in TR[k]: continue
+        A = TR[k][n]
+        V = cv2.warpAffine(PIC[k], A, (W, H)); wr = cv2.warpAffine(r.astype(np.float32), A, (W, H))
+        sel = (V > 0.99) & (LOGO == 0); sel[::2] = False; sel[:, ::2] = False
+        if sel.sum() < 5000: continue
+        cc = np.corrcoef(fb[sel].ravel(), cv2.GaussianBlur(wr, (0, 0), 4)[sel].ravel())[0, 1]
+        if cc < 0.5: continue
+        cand.append(dict(k=k, cc=cc, V=V, wb=cv2.GaussianBlur(wr, (0, 0), 4),
+                         we=cv2.warpAffine(c.astype(np.float32), A, (W, H), flags=cv2.INTER_CUBIC)))
+    cand.sort(key=lambda c: -c['cc'])
+    if not cand: out_frames.append(None); log.append(f'{(i0 + n) / FPS:.2f} -'); continue
+    if len(cand) == 1 or cand[0]['cc'] > 0.97:       # one photo on screen
+        c = cand[0]; Vs = cv2.GaussianBlur(c['V'], (0, 0), 1.5)[..., None]
+        o = f * (1 - Vs) + c['we'] * Vs; log.append(f"{(i0 + n) / FPS:.2f} {c['k']} {c['cc']:.3f}")
+    else:                                             # dissolve: frame = a * photo A + (1 - a) * photo B
+        p, q = cand[0], cand[1]
+        both = (p['V'] > 0.99) & (q['V'] > 0.99) & (LOGO == 0); both[::2] = False; both[:, ::2] = False
+        d_ = (p['wb'][both] - q['wb'][both]).ravel()
+        a = float(np.clip(np.dot((fb[both] - q['wb'][both]).ravel(), d_) / max(1e-6, np.dot(d_, d_)), 0, 1))
+        Vb = cv2.GaussianBlur(p['V'] * q['V'], (0, 0), 1.5)[..., None]
+        o = f * (1 - Vb) + (p['we'] * a + q['we'] * (1 - a)) * Vb
+        log.append(f"{(i0 + n) / FPS:.2f} {p['k']}:{a:.2f} {q['k']}:{1 - a:.2f}")
+    out_frames.append(np.clip(o, 0, 255).astype(np.uint8))
+print('\n'.join(log[::5]))
 dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(SRC), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
                        '-c:v', 'libx264', '-crf', '12', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(OUT)], stdin=subprocess.PIPE)
-i = 0; n = 0
+i = 0
 while True:
     b = dec.stdout.read(W * H * 3)
     if len(b) < W * H * 3: break
-    t = i / FPS
-    if T0 - 1e-6 <= t < T1:
-        k = max(j for j in range(len(PH)) if t >= PH[j][2] - (XF if j else 0.0))
-        out = view(k, t)
-        if k > 0 and t < PH[k][2]:
-            w = sm((t - (PH[k][2] - XF)) / XF); out = view(k - 1, t) * (1 - w) + out * w
-        b = np.clip(out, 0, 255).astype(np.uint8).tobytes(); n += 1
+    if i0 <= i < i1 and out_frames[i - i0] is not None: b = out_frames[i - i0].tobytes()
     enc.stdin.write(b); i += 1
-enc.stdin.close(); enc.wait(); print('ok', OUT.name, i, 'frames,', n, 'rebuilt')
+enc.stdin.close(); enc.wait(); print('ok', OUT.name, i, 'frames')
