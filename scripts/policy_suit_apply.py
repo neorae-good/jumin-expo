@@ -139,7 +139,16 @@ for i in range(N):   # pass 2: stream full frames
         both = np.ones((H, W), bool)
         for c in cur: both &= c['val'] > 0.99
         sel = both & (LOGO < 0.01); sel[::2] = False; sel[:, ::2] = False
-        if sel.sum() >= 2000:
+        if len(cur) == 2:
+            # cross-fade between two of these photos: frame = a * photo1 + (1 - a) * photo2, a measured right around
+            # the logo spot (where it matters)
+            near = (cv2.dilate((LOGO > 0.01).astype(np.uint8), np.ones((301, 301), np.uint8)) > 0) & (LOGO < 0.01)
+            s2 = both & near; s2[::2] = False; s2[:, ::2] = False
+            if s2.sum() < 2000: s2 = sel
+            d_ = (cur[0]['wb'][s2] - cur[1]['wb'][s2]).ravel()
+            a_ = float(np.clip(np.dot((fb[s2] - cur[1]['wb'][s2]).ravel(), d_) / max(1e-6, np.dot(d_, d_)), 0, 1))
+            sh = np.array([a_, 1 - a_])
+        elif sel.sum() >= 2000:
             X = np.stack([c['wb'][sel].ravel() for c in cur] + [np.ones(sel.sum() * 3, np.float32)], 1)
             sh = np.clip(np.linalg.lstsq(X, fb[sel].ravel(), rcond=None)[0][:len(cur)], 0, 1)
         else: sh = np.zeros(len(cur))
