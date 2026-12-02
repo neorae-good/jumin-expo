@@ -16,7 +16,7 @@ const CAPS = {
 for (const x of ['policy2', 'policy3', 'policy4', 'policy5'].flatMap(d => JSON.parse(fs.readFileSync(path.join(ROOT, 'narr', d, 'script.json'), 'utf8'))))
   (x.caps || [x.cap]).forEach((c, k, all) => { CAPS[all.length > 1 ? `${x.id}_${k + 1}` : x.id] = c.split('\n').map(l => l.replace(/\*([^*]+)\*/g, '<em>$1</em>')); });
 const CSS = `
-@font-face { font-family: "Pretendard"; src: url("assets/fonts/pretendard-semibold.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Pretendard"; src: url("assets/fonts/pretendard-semibold-full.ttf") format("truetype"); font-weight: 600; }   /* full font: the woff2 is a subset made for the expo film and lacks 103 syllables used here */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
 :root { --cw: #f6efe2; --cg: #dcc48e; }
