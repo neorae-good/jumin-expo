@@ -89,6 +89,24 @@ for j in sorted(frames):
     ncc = np.corrcoef(fv, rv)[0, 1]
     if ncc < 0.6: continue
     track[j] = (float(ncc), A.astype(np.float32))
+# continuity: the middle sign also carries a brush "감", which a blurred frame can match instead; walking out from the
+# reference frame, a placement that jumps away from the previous one (> 35 px) is dropped
+GC = np.float32([(CHAM[0] + CHAM[2]) / 2, (CHAM[1] + CHAM[3]) / 2, 1])
+irf = min(track, key=lambda k: abs(k - round(TREF * FPS)))
+for direction in (1, -1):
+    prev = track[irf][1] @ GC; j = irf + direction
+    while j in frames:
+        if j in track:
+            c_ = track[j][1] @ GC
+            if np.hypot(*(c_ - prev)) > 35: del track[j]
+            else: prev = c_
+        j += direction
+keep = sorted(track); runs, cur = [], []                # only the run that holds the reference frame
+for k in keep:
+    if cur and k != cur[-1] + 1: runs.append(cur); cur = []
+    cur.append(k)
+runs.append(cur); main = next(r for r in runs if irf in r)
+track = {k: track[k] for k in main}
 # rising / sinking ends (motion blur, partly behind heads): follow the glyph outward from the matched span by
 # template matching (translation; scale and rotation from the neighbouring match)
 cx0, cy0, cx1, cy1 = CHAM[0] - 10, CHAM[1] - 10, CHAM[2] + 10, CHAM[3] + 10
@@ -106,9 +124,10 @@ for direction in (-1, 1):
         win = g[wy0:min(H, py + tpl.shape[0] + R), wx0:min(W, px + tpl.shape[1] + R)]
         if win.shape[0] < tpl.shape[0] or win.shape[1] < tpl.shape[1]: break
         r = cv2.matchTemplate(win, tpl, cv2.TM_CCOEFF_NORMED); _, cc, _, loc = cv2.minMaxLoc(r)
-        if cc >= 0.35:
+        if cc >= 0.35 and abs(wx0 + loc[0] - px) <= 20 and abs(wy0 + loc[1] - py) <= 45:   # signs only rise/sink
             dx, dy = wx0 + loc[0] - px, wy0 + loc[1] - py; miss = 0
         else:                                   # glyph mostly hidden: best match close to where it last was, else stay
+            cc = min(cc, 0.34)
             miss += 1
             if miss > 15: break
             r2 = r[max(0, R - 25):R + 26, max(0, R - 25):R + 26]
@@ -119,7 +138,7 @@ for direction in (-1, 1):
         track[j] = (float(cc), A.copy()); j += direction
 ks = sorted(track); print(f'sign matched in {len(ks)} of {len(frames)} frames:', ' '.join(f'{k / FPS:.2f}' for k in ks))
 if '--track-only' in sys.argv:
-    for k in ks[-30:]: print(k, round(k / FPS, 2), round(track[k][0], 2), track[k][1][:, 2].round(1), (track[k][1] @ np.float32([CHAM[0], CHAM[1], 1])).round())
+    for k in ks[:22]: print(k, round(k / FPS, 2), round(track[k][0], 2), track[k][1][:, 2].round(1), (track[k][1] @ np.float32([CHAM[0], CHAM[1], 1])).round())
     sys.exit()
 dec = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', str(SRC), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
 enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-',
